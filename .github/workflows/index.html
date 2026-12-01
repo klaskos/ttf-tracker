@@ -1,0 +1,191 @@
+HTML
+<!DOCTYPE html>
+<html lang="el">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>TTF Natural Gas Tracker (Ελλάδα / Ευρώπη)</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <style>
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      background: #f4f6f9;
+      color: #1e293b;
+      margin: 0;
+      padding: 20px;
+    }
+    .container { max-width: 1100px; margin: 0 auto; }
+    h1 { margin-bottom: 5px; font-size: 1.8rem; }
+    .subtitle { color: #64748b; margin-bottom: 24px; font-size: 0.95rem; }
+    .kpis {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+      gap: 16px;
+      margin-bottom: 24px;
+    }
+    .card {
+      background: #fff;
+      padding: 18px;
+      border-radius: 10px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+    }
+    .card-label { font-size: 0.85rem; color: #64748b; }
+    .card-value { font-size: 1.6rem; font-weight: 700; margin-top: 6px; color: #0f172a; }
+    .card-sub { font-size: 0.8rem; color: #64748b; margin-top: 4px; }
+    .chart-box {
+      background: #fff;
+      padding: 20px;
+      border-radius: 10px;
+      box-shadow: 0 2px 6px rgba(0,0,0,0.06);
+      margin-bottom: 24px;
+    }
+    .chart-box h2 { margin-top: 0; font-size: 1.15rem; color: #334155; }
+    .pos { color: #dc2626; }
+    .neg { color: #16a34a; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <h1>Παρακολούθηση Φυσικού Αερίου TTF</h1>
+    <div class="subtitle" id="updatedAt">Φόρτωση δεδομένων...</div>
+
+    <div class="kpis">
+      <div class="card">
+        <div class="card-label">Μέσος Όρος Τρέχοντος Μήνα</div>
+        <div class="card-value" id="currAvg">--</div>
+        <div class="card-sub" id="currAvgKwh">--</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Τελευταίο Ημερήσιο Κλείσιμο</div>
+        <div class="card-value" id="lastClose">--</div>
+        <div class="card-sub" id="lastDate">--</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Μεταβολή από Προηγούμενο Μήνα</div>
+        <div class="card-value" id="momChange">--</div>
+        <div class="card-sub" id="prevAvg">--</div>
+      </div>
+      <div class="card">
+        <div class="card-label">Εργάσιμες Ημέρες Μήνα</div>
+        <div class="card-value" id="tradingDays">--</div>
+        <div class="card-sub" id="currMonthLabel">--</div>
+      </div>
+    </div>
+
+    <div class="chart-box">
+      <h2>1. Ιστορικές Μηνιαίες Μέσες Τιμές TTF (2020 – Σήμερα)</h2>
+      <canvas id="historicalChart" height="100"></canvas>
+    </div>
+
+    <div class="chart-box">
+      <h2 id="currentChartTitle">2. Εξέλιξη Μέσης Τιμής TTF – Τρέχων Μήνας</h2>
+      <canvas id="currentMonthChart" height="90"></canvas>
+    </div>
+  </div>
+
+  <script>
+    async function loadDashboard() {
+      const res = await fetch('data/ttf_data.json?t=' + Date.now());
+      const data = await res.json();
+      const s = data.summary;
+
+      document.getElementById('updatedAt').textContent =
+        `Τελευταία ενημέρωση: ${data.updated_at} | Πηγή: ICE Endex TTF Front-Month (TTF=F)`;
+      document.getElementById('currAvg').textContent = `${s.current_avg_mwh.toFixed(2)} €/MWh`;
+      document.getElementById('currAvgKwh').textContent = `≈ ${s.current_avg_kwh.toFixed(4)} €/kWh (καθαρή ενέργεια)`;
+      document.getElementById('lastClose').textContent = `${s.last_close_mwh.toFixed(2)} €/MWh`;
+      document.getElementById('lastDate').textContent = `Ημερομηνία: ${s.last_date}`;
+      document.getElementById('tradingDays').textContent = s.trading_days;
+      document.getElementById('currMonthLabel').textContent = `Μήνας: ${data.current_month_label}`;
+
+      if (s.prev_month_avg_mwh) {
+        const pct = ((s.current_avg_mwh - s.prev_month_avg_mwh) / s.prev_month_avg_mwh) * 100;
+        const el = document.getElementById('momChange');
+        el.textContent = `${pct >= 0 ? '+' : ''}${pct.toFixed(1)}%`;
+        el.classList.add(pct >= 0 ? 'pos' : 'neg');
+        document.getElementById('prevAvg').textContent = `Προηγ. μήνας: ${s.prev_month_avg_mwh.toFixed(2)} €/MWh`;
+      }
+
+      // Γράφημα 1: Ιστορικό 2020 - Σήμερα
+      const histLabels = data.historical_monthly.map(d => d.month);
+      const histValues = data.historical_monthly.map(d => d.avg);
+      const pointColors = data.historical_monthly.map(d => d.is_current ? '#f97316' : '#2563eb');
+      const pointRadii = data.historical_monthly.map(d => d.is_current ? 6 : 2);
+
+      new Chart(document.getElementById('historicalChart'), {
+        type: 'line',
+        data: {
+          labels: histLabels,
+          datasets: [{
+            label: 'Μηνιαίος Μέσος Όρος TTF (€/MWh)',
+            data: histValues,
+            borderColor: '#2563eb',
+            backgroundColor: 'rgba(37, 99, 235, 0.1)',
+            fill: true,
+            tension: 0.2,
+            pointBackgroundColor: pointColors,
+            pointRadius: pointRadii
+          }]
+        },
+        options: {
+          responsive: true,
+          plugins: {
+            tooltip: {
+              callbacks: {
+                afterLabel: (ctx) => {
+                  const item = data.historical_monthly[ctx.dataIndex];
+                  return item.is_current
+                    ? `Τρέχων μήνας (${item.days} εργάσιμες)`
+                    : `Εργάσιμες ημέρες: ${item.days}`;
+                }
+              }
+            }
+          },
+          scales: {
+            y: { title: { display: true, text: '€/MWh' } }
+          }
+        }
+      });
+
+      // Γράφημα 2: Εξέλιξη Τρέχοντος Μήνα
+      document.getElementById('currentChartTitle').textContent =
+        `2. Εξέλιξη Μέσης Τιμής TTF – ${data.current_month_label}`;
+
+      new Chart(document.getElementById('currentMonthChart'), {
+        type: 'line',
+        data: {
+          labels: data.current_month_daily.map(d => d.date),
+          datasets: [
+            {
+              label: 'Σωρευτικός Μέσος Όρος Μήνα (€/MWh)',
+              data: data.current_month_daily.map(d => d.running_avg),
+              borderColor: '#0284c7',
+              backgroundColor: 'rgba(2, 132, 199, 0.12)',
+              borderWidth: 3,
+              fill: true,
+              tension: 0.15
+            },
+            {
+              label: 'Ημερήσιο Κλείσιμο (€/MWh)',
+              data: data.current_month_daily.map(d => d.close),
+              borderColor: '#94a3b8',
+              borderDash: [5, 5],
+              borderWidth: 2,
+              fill: false,
+              tension: 0.15
+            }
+          ]
+        },
+        options: {
+          responsive: true,
+          scales: {
+            y: { title: { display: true, text: '€/MWh' } }
+          }
+        }
+      });
+    }
+
+    loadDashboard();
+  </script>
+</body>
+</html>
